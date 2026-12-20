@@ -19,7 +19,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
@@ -120,6 +120,14 @@ def extract_client(package, dest):
         return ident.get("Version", "inconnue")
 
 
+def medium_coordinates(font):
+    for instance in font["fvar"].instances:
+        name = font["name"].getDebugName(instance.subfamilyNameID)
+        if name and name.strip().casefold() == "medium":
+            return dict(instance.coordinates)
+    return None
+
+
 def fix_fonts(dest):
     from fontTools.ttLib import TTFont
     from fontTools.varLib.instancer import instantiateVariableFont
@@ -132,11 +140,11 @@ def fix_fonts(dest):
         with TTFont(path) as font:
             if "fvar" not in font:
                 continue
-            axes = {axis.axisTag: axis.defaultValue for axis in font["fvar"].axes}
-            weight = next((axis for axis in font["fvar"].axes if axis.axisTag == "wght"), None)
-            if weight is None or not weight.minValue <= 500 <= weight.maxValue:
+            # The font's default width is condensed. Use the vendor's exact
+            # named Medium variant, not Medium weight at the default width.
+            axes = medium_coordinates(font)
+            if axes is None:
                 continue
-            axes["wght"] = 500
             result = instantiateVariableFont(font, axes)
             output = path.with_suffix(".medium.tmp")
             result.save(output)

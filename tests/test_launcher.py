@@ -54,3 +54,20 @@ class CloseStatusTest(unittest.TestCase):
             self.assertTrue(failed(1, True, log))
             log.write_text("wine: Unhandled page fault\n")
             self.assertTrue(failed(255, True, log))
+
+
+class FontStyleTest(unittest.TestCase):
+    def test_selects_named_medium_width_instead_of_condensed_medium(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        names = Mock()
+        names.getDebugName.side_effect = {1: "Condensed Medium", 2: "Medium"}.get
+        instances = [
+            SimpleNamespace(subfamilyNameID=1, coordinates={"wght": 500, "wdth": 0, "slnt": 0}),
+            SimpleNamespace(subfamilyNameID=2, coordinates={"wght": 500, "wdth": 400, "slnt": 0}),
+        ]
+        select = LAUNCHER["medium_coordinates"]
+        self.assertIsNone(select({"fvar": SimpleNamespace(instances=instances[:1]), "name": names}))
+        self.assertEqual(select({"fvar": SimpleNamespace(instances=instances), "name": names}),
+                         {"wght": 500, "wdth": 400, "slnt": 0})

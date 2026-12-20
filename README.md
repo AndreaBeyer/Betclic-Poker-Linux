@@ -5,14 +5,14 @@ Lanceur **non officiel** et expérimental pour **Linux (amd64)**. Le paquet .deb
 ## Installation
 
 1. Téléchargez le paquet Linux .deb depuis les [releases GitHub](https://github.com/AndreaBeyer/Betclic-Poker-Linux/releases/latest).
-2. Ouvrez le fichier .deb avec votre gestionnaire de paquets, ou installez-le avec : **sudo apt install ./betclic-poker-linux_0.1.1_amd64.deb**.
+2. Ouvrez le fichier .deb avec votre gestionnaire de paquets, ou installez-le avec : **sudo apt install ./betclic-poker-linux_0.1.2_amd64.deb**.
 3. Lancez **Betclic Poker (non officiel)** dans le menu. Cliquez sur **Télécharger Betclic**. Le lanceur récupère le paquet Windows .msix depuis le serveur de Betclic, extrait le .exe et ses fichiers, et prépare un Wine privé. Aucune installation système de Wine n'est nécessaire. Une connexion Internet est nécessaire au premier démarrage.
 
 Les démarrages suivants réutilisent les fichiers locaux. Si Betclic demande une nouvelle version, fermez le client, puis utilisez **Retélécharger le client Betclic** dans les actions du raccourci (ou **betclic-poker-linux --update-client**). Aucun basculement automatique vers votre Wine habituel.
 
 ## Police, données et limites
 
-- Pour corriger le rendu du texte, le lanceur génère une variante **Medium** à partir de la police présente dans la copie téléchargée. Elle n’est pas incluse dans la release et ne change ni les polices Linux ni le fichier .exe. En cas de problème de rendu : **betclic-poker-linux --update-client --no-font-fix**.
+- Pour corriger le rendu du texte, le lanceur génère la variante **Medium non condensée** à partir de la police présente dans la copie téléchargée. Elle n’est pas incluse dans la release et ne change ni les polices Linux ni le fichier .exe. En cas de problème de rendu : **betclic-poker-linux --update-client --no-font-fix**.
 - Le Wine privé, le client et le journal launch.log se trouvent dans **~/.local/share/betclic-poker-linux/** (ou sous XDG_DATA_HOME). Désinstaller le paquet .deb ne supprime pas ce dossier.
 - Le lanceur ne gère ni compte, ni identifiants, ni mise. Il n'intervient pas dans les mécanismes de sécurité du client. Ne publiez pas de logs ni de données de profil personnels.
 - C’est un prototype : une mise à jour du client Betclic peut modifier sa compatibilité.
