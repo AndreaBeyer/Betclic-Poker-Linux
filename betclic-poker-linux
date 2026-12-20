@@ -1,0 +1,271 @@
+#!/usr/bin/python3
+"""Unofficial Linux launcher. Downloads only after an affirmative user action."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+
+VERSION = "0.1.0"
+CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
+WINE_NAME = "wine-11.0-amd64-wow64"
+WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
+WINE_SHA = "39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314"
+EXE = "betclic_poker.exe"
+FONT_PATHS = (
+    "data/flutter_assets/packages/fonts/assets/betclic/BetclicVariableVF.ttf",
+    "data/flutter_assets/packages/assets_dealer/assets/common/font/betclic/BetclicVariableVF.ttf",
+)
+MIB = 1024 * 1024
+TITLE = "Betclic Poker • Lanceur Linux non officiel"
+
+
+class LauncherError(Exception):
+    pass
+
+
+def data_root():
+    location = os.environ.get("XDG_DATA_HOME", "")
+    base = Path(location) if location and Path(location).is_absolute() else Path.home() / ".local/share"
+    return base / "betclic-poker-linux"
+
+
+class HTTPSHosts(urllib.request.HTTPRedirectHandler):
+    def __init__(self, hosts):
+        self.hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlsplit(newurl)
+        if u.scheme != "https" or u.hostname not in self.hosts or u.username or u.password or u.port not in (443, None):
+            raise LauncherError("Redirection de téléchargement non autorisée.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download(url, output, hosts, limit, sha=None):
+    if urllib.parse.urlsplit(url).hostname not in hosts or not url.startswith("https://"):
+        raise LauncherError("Source de téléchargement non autorisée.")
+    opener = urllib.request.build_opener(HTTPSHosts(hosts))
+    req = urllib.request.Request(url, headers={"User-Agent": "betclic-poker-linux-launcher/" + VERSION})
+    count = 0
+    digest = hashlib.sha256()
+    with opener.open(req, timeout=35) as response, output.open("xb") as file:
+        while block := response.read(MIB):
+            count += len(block)
+            if count > limit:
+                raise LauncherError("Le téléchargement dépasse la taille maximale.")
+            file.write(block)
+            digest.update(block)
+    if not count or (sha and digest.hexdigest() != sha):
+        raise LauncherError("Téléchargement vide ou empreinte Wine incorrecte.")
+
+
+def safe_entry(name):
+    if not name or "\\" in name or ":" in name or "\x00" in name:
+        raise LauncherError("Chemin invalide dans le paquet Windows.")
+    p = PurePosixPath(name)
+    if p.is_absolute() or ".." in p.parts or not p.parts:
+        raise LauncherError("Chemin invalide dans le paquet Windows.")
+    return p
+
+
+def local_name(node):
+    return node.tag.rsplit("}", 1)[-1]
+
+
+def extract_client(package, dest):
+    with zipfile.ZipFile(package) as archive:
+        manifest = archive.getinfo("AppxManifest.xml")
+        if manifest.file_size > MIB:
+            raise LauncherError("Manifeste trop volumineux.")
+        xml = ET.fromstring(archive.read(manifest))
+        ident = next((node for node in xml if local_name(node) == "Identity"), None)
+        if ident is None or ident.get("Name") != "fr.betclic.poker" or ident.get("ProcessorArchitecture") != "x64":
+            raise LauncherError("Le paquet ne correspond pas au client Betclic Poker x64 attendu.")
+        if not any(local_name(node) == "Application" and node.get("Executable") == EXE for node in xml.iter()):
+            raise LauncherError("Exécutable Betclic introuvable dans le manifeste.")
+        entries = archive.infolist()
+        if len(entries) > 16000 or sum(item.file_size for item in entries) > 700 * MIB:
+            raise LauncherError("Le paquet Windows dépasse les limites de taille.")
+        seen = set()
+        for item in entries:
+            path = safe_entry(item.filename)
+            key = path.as_posix().casefold()
+            mode = stat.S_IFMT(item.external_attr >> 16)
+            if key in seen or mode not in (0, stat.S_IFDIR, stat.S_IFREG):
+                raise LauncherError("Entrée Windows dupliquée ou non prise en charge.")
+            seen.add(key)
+            target = dest.joinpath(*path.parts)
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(item) as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output, MIB)
+        with (dest / EXE).open("rb") as f:
+            if f.read(2) != b"MZ":
+                raise LauncherError("Exécutable Windows invalide.")
+        return ident.get("Version", "inconnue")
+
+
+def fix_fonts(dest):
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib.instancer import instantiateVariableFont
+
+    count = 0
+    for rel in FONT_PATHS:
+        path = dest / rel
+        if not path.is_file():
+            continue
+        with TTFont(path) as font:
+            if "fvar" not in font:
+                continue
+            axes = {axis.axisTag: axis.defaultValue for axis in font["fvar"].axes}
+            weight = next((axis for axis in font["fvar"].axes if axis.axisTag == "wght"), None)
+            if weight is None or not weight.minValue <= 500 <= weight.maxValue:
+                continue
+            axes["wght"] = 500
+            result = instantiateVariableFont(font, axes)
+            output = path.with_suffix(".medium.tmp")
+            result.save(output)
+            output.replace(path)
+        count += 1
+    return count
+
+
+def inform(message):
+    print(message, flush=True)
+
+
+def ensure_wine(root):
+    runtime = root / WINE_NAME
+    wine = runtime / "bin/wine"
+    if not wine.is_file():
+        with tempfile.TemporaryDirectory(prefix="wine-", dir=root) as tmp:
+            stage = Path(tmp)
+            asset = stage / "wine.tar.xz"
+            inform("Téléchargement de Wine…")
+            download(WINE, asset, {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}, 180 * MIB, WINE_SHA)
+            unpack = stage / "unpacked"
+            unpack.mkdir()
+            with tarfile.open(asset, "r:xz") as archive:
+                archive.extractall(unpack, filter="data")
+            payload = unpack / WINE_NAME
+            if not (payload / "bin/wine").is_file() or not (payload / "bin/wineserver").is_file():
+                raise LauncherError("Le paquet Wine ne contient pas les fichiers attendus.")
+            payload.rename(runtime)
+    return wine
+
+
+def ensure_client(root, update=False, font_fix=True):
+    pointer = root / "client-current"
+    old = pointer.read_text().strip() if pointer.is_file() else ""
+    if old.startswith("client-") and Path(old).name == old and (root / old / EXE).is_file() and not update:
+        return root / old
+    stage = Path(tempfile.mkdtemp(prefix="client-", dir=root))
+    try:
+        with tempfile.TemporaryDirectory(prefix="download-", dir=root) as tmp:
+            asset = Path(tmp) / "betclic.msix"
+            inform("Téléchargement de Betclic Poker depuis Betclic…")
+            download(CLIENT, asset, {"apps.cdn.begmedia.com"}, 300 * MIB)
+            version = extract_client(asset, stage)
+            count = fix_fonts(stage) if font_fix else 0
+            inform(f"Client Betclic {version} · correction Medium : {count} police(s).")
+        new_pointer = root / "client-current.tmp"
+        new_pointer.write_text(stage.name + "\n")
+        new_pointer.replace(pointer)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    if old and old.startswith("client-") and Path(old).name == old and old != stage.name:
+        shutil.rmtree(root / old, ignore_errors=True)
+    return stage
+
+
+def dialog(kind, message, *extra):
+    return subprocess.run(["zenity", kind, "--title", TITLE, "--width", "490",
+                           "--no-markup", "--text", message, *extra], check=False).returncode
+
+
+@contextlib.contextmanager
+def progress(enabled):
+    process = None
+    if enabled:
+        process = subprocess.Popen(
+            ["zenity", "--progress", "--title", TITLE, "--width", "490",
+             "--text", "Préparation de Betclic Poker et de Wine. Cela peut prendre quelques minutes.",
+             "--pulsate", "--no-cancel", "--auto-close"], stdin=subprocess.PIPE, text=True
+        )
+    try:
+        yield
+    finally:
+        if process and process.stdin:
+            try:
+                process.stdin.write("100\n")
+                process.stdin.close()
+                process.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                with contextlib.suppress(ProcessLookupError):
+                    process.terminate()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=VERSION)
+    parser.add_argument("--prepare", action="store_true", help="Télécharger et préparer, sans lancer le jeu.")
+    parser.add_argument("--update-client", action="store_true", help="Relire le paquet officiel de Betclic.")
+    parser.add_argument("--no-font-fix", action="store_true", help="Laisser les polices originales lors de la préparation.")
+    args = parser.parse_args()
+    gui = bool(shutil.which("zenity") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and not args.prepare)
+    try:
+        if platform.machine() not in ("x86_64", "amd64"):
+            raise LauncherError("Ce prototype nécessite un Linux 64 bits x86-64.")
+        if os.geteuid() == 0:
+            raise LauncherError("Lancez l’application en tant qu’utilisateur, pas avec sudo.")
+        root = data_root()
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (root / "lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise LauncherError("Le lanceur ou Betclic est déjà en cours d’exécution.") from exc
+            installed = (root / "client-current").is_file() and (root / WINE_NAME / "bin/wine").is_file()
+            if (not installed or args.update_client) and not args.prepare:
+                if not gui:
+                    raise LauncherError("Ouvrez le lanceur depuis le menu graphique, ou utilisez --prepare explicitement.")
+                if dialog("--question", "Télécharger Betclic Poker depuis Betclic et préparer Wine dans un dossier dédié ? Aucune installation de Wine sur le système n’est nécessaire.", "--ok-label=Télécharger Betclic", "--cancel-label=Annuler") != 0:
+                    return 0
+            with progress(gui and (not installed or args.update_client)):
+                wine = ensure_wine(root)
+                client = ensure_client(root, args.update_client, not args.no_font_fix)
+            if args.prepare:
+                return 0
+            env = {k: v for k, v in os.environ.items() if not k.startswith("WINE")}
+            env.update(WINEPREFIX=str(root / "wine-prefix"), WINEDEBUG="-all",
+                       WINESERVER=str(wine.parent / "wineserver"), WINEDLLOVERRIDES="mscoree,mshtml=")
+            log = root / "launch.log"
+            with log.open("w") as stream:
+                result = subprocess.run([str(wine), str(client / EXE)], cwd=client, env=env, stdout=stream, stderr=subprocess.STDOUT)
+            if result.returncode:
+                raise LauncherError(f"Betclic s’est fermé (code {result.returncode}). Journal local : {log}")
+            return 0
+    except (OSError, ValueError, LauncherError, zipfile.BadZipFile, tarfile.TarError, ET.ParseError, ImportError) as exc:
+        print(exc, file=sys.stderr)
+        if gui:
+            dialog("--error", str(exc))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

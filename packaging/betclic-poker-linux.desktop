@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Betclic Poker (non officiel)
+Comment=Lance le client Windows de Betclic Poker avec un Wine dédié
+Exec=betclic-poker-linux
+Icon=applications-games
+Terminal=false
+Categories=Game;
+Actions=Update;
+
+[Desktop Action Update]
+Name=Retélécharger le client Betclic
+Exec=betclic-poker-linux --update-client
