@@ -1,6 +1,6 @@
 # Betclic Poker Linux
 
-Lanceur **non officiel** et expérimental pour **Debian 13, amd64**. Il ouvre le client Windows de Betclic Poker avec un Wine dédié. Ce n’est ni un portage natif, ni un projet de Betclic ; ni le client ni ses polices ne sont distribués ici.
+Lanceur **non officiel** et expérimental pour **Linux, amd64**. Il ouvre le client Windows de Betclic Poker avec un Wine dédié. Ce n’est ni un portage natif, ni un projet de Betclic ; ni le client ni ses polices ne sont distribués ici.
 
 ## Installation
 
