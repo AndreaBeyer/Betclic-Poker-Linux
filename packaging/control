@@ -1,10 +1,10 @@
 Package: betclic-poker-linux
-Version: 0.1.0
+Version: 0.1.1
 Section: games
 Priority: optional
 Architecture: amd64
 Maintainer: Betclic Poker Linux contributors
-Depends: python3 (>= 3.12), python3-fonttools, zenity, ca-certificates, libx11-6, libxext6, libxrandr2, libxi6, libxcursor1, libxinerama1, libxrender1, libxfixes3, libxcomposite1, libfontconfig1, libfreetype6, libgl1, libgl1-mesa-dri, libasound2t64, libpulse0, libgnutls30t64
+Depends: python3 (>= 3.12), python3-fonttools, zenity, x11-utils, ca-certificates, libx11-6, libxext6, libxrandr2, libxi6, libxcursor1, libxinerama1, libxrender1, libxfixes3, libxcomposite1, libfontconfig1, libfreetype6, libgl1, libgl1-mesa-dri, libasound2t64, libpulse0, libgnutls30t64
 Description: Unofficial Linux launcher for Betclic Poker
  Downloads the official Windows client and a private Wine runtime on demand.
  Neither Betclic nor Wine is included in this Debian package.

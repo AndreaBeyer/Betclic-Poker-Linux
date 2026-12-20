@@ -40,3 +40,17 @@ class ClientTest(unittest.TestCase):
     def test_runtime_uses_xdg_path(self):
         with patch.dict("os.environ", {"XDG_DATA_HOME": "/tmp/profile-example"}):
             self.assertEqual(LAUNCHER["data_root"](), Path("/tmp/profile-example/betclic-poker-linux"))
+
+
+class CloseStatusTest(unittest.TestCase):
+    def test_only_known_status_after_visible_window_is_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "launch.log"
+            log.write_text("libEGL warning: failed to create dri2 screen\n")
+            failed = LAUNCHER["is_failed_exit"]
+            self.assertFalse(failed(0, False, log))
+            self.assertTrue(failed(255, False, log))
+            self.assertFalse(failed(255, True, log))
+            self.assertTrue(failed(1, True, log))
+            log.write_text("wine: Unhandled page fault\n")
+            self.assertTrue(failed(255, True, log))

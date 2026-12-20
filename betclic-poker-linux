@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -18,7 +19,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
@@ -220,6 +221,66 @@ def progress(enabled):
                     process.terminate()
 
 
+def client_window_visible(pid, env):
+    """Match the visible main Wine window to this child, not another installation."""
+    if not env.get("DISPLAY"):
+        return False
+
+    def inspect(command):
+        try:
+            return subprocess.run(command, env=env, text=True, errors="replace",
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  timeout=2, check=False).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    tree = inspect(["xwininfo", "-root", "-tree"])
+    for line in tree.splitlines():
+        if '"Betclic Poker":' not in line or '"betclic_poker.exe"' not in line:
+            continue
+        window = line.split()[0]
+        if not re.fullmatch(r"0x[0-9a-fA-F]+", window):
+            continue
+        props = inspect(["xprop", "-id", window, "_NET_WM_PID"])
+        if not re.search(rf"_NET_WM_PID\(CARDINAL\) = {pid}\s*$", props):
+            continue
+        if "Map State: IsViewable" in inspect(["xwininfo", "-id", window]):
+            return True
+    return False
+
+
+def is_failed_exit(code, shown, log):
+    if code == 0:
+        return False
+    if code != 255 or not shown:
+        return True
+    # Current Betclic returns 255 even on WM_DELETE_WINDOW. Keep real crash reports.
+    crash_markers = (b"unhandled exception", b"unhandled page fault", b"segmentation fault",
+                     b"fatal error", b"stack overflow")
+    with log.open("rb") as stream:
+        return any(marker in line.lower() for line in stream for marker in crash_markers)
+
+
+def launch_client(wine, client, env, log):
+    # X tools use English labels independently of the desktop's language.
+    probe_env = dict(env, LC_ALL="C")
+    with log.open("w") as stream, subprocess.Popen(
+        [str(wine), str(client / EXE)], cwd=client, env=env,
+        stdout=stream, stderr=subprocess.STDOUT
+    ) as process:
+        visible = False
+        while process.poll() is None:
+            if client_window_visible(process.pid, probe_env):
+                visible = True
+                break
+            try:
+                process.wait(timeout=0.4)
+            except subprocess.TimeoutExpired:
+                continue
+        code = process.wait()
+    return code, visible
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=VERSION)
@@ -255,10 +316,9 @@ def main():
             env.update(WINEPREFIX=str(root / "wine-prefix"), WINEDEBUG="-all",
                        WINESERVER=str(wine.parent / "wineserver"), WINEDLLOVERRIDES="mscoree,mshtml=")
             log = root / "launch.log"
-            with log.open("w") as stream:
-                result = subprocess.run([str(wine), str(client / EXE)], cwd=client, env=env, stdout=stream, stderr=subprocess.STDOUT)
-            if result.returncode:
-                raise LauncherError(f"Betclic s’est fermé (code {result.returncode}). Journal local : {log}")
+            code, shown = launch_client(wine, client, env, log)
+            if is_failed_exit(code, shown, log):
+                raise LauncherError(f"Betclic s’est fermé (code {code}). Journal local : {log}")
             return 0
     except (OSError, ValueError, LauncherError, zipfile.BadZipFile, tarfile.TarError, ET.ParseError, ImportError) as exc:
         print(exc, file=sys.stderr)
