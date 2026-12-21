@@ -1,6 +1,6 @@
 # Betclic Poker Linux
 
-Lanceur **non officiel** et expérimental pour **Linux (amd64)**. Le paquet .deb vise les distributions récentes basées sur Debian ou Ubuntu qui fournissent ses dépendances. Le parcours de lancement a été testé sur Debian 13 ; les autres distributions n’ont pas été vérifiées. Il ouvre le client Windows de Betclic Poker avec un Wine dédié. Ce n’est ni un portage natif, ni un projet de Betclic ; ni le client ni ses polices ne sont distribués ici.
+Lanceur **non officiel** et expérimental pour **Linux (x86-64)**. Le paquet .deb vise les distributions récentes basées sur Debian ou Ubuntu qui fournissent ses dépendances. Le parcours de lancement a été testé sur Debian 13 ; les autres distributions n’ont pas été vérifiées. Il ouvre le client Windows de Betclic Poker avec un Wine dédié. Ce n’est ni un portage natif, ni un projet de Betclic ; ni le client ni ses polices ne sont distribués ici.
 
 ## Installation
 
@@ -22,9 +22,9 @@ Les démarrages suivants réutilisent les fichiers locaux. Si Betclic demande un
 ## Sources et licences
 
 - Client : [page Poker de Betclic](https://www.betclic.fr/poker/) ; le .msix est téléchargé directement depuis le serveur référencé par cette page.
-- Moteur : [Kron4ek Wine Builds 11.0, amd64 WoW64](https://github.com/Kron4ek/Wine-Builds/releases/tag/11.0). Le fichier est récupéré séparément, depuis ce projet, et son SHA-256 est vérifié avant extraction. [Sources de Wine](https://gitlab.winehq.org/wine/wine/-/tree/wine-11.0) ([LGPL](https://github.com/wine-mirror/wine/blob/wine-11.0/LICENSE)).
+- Moteur : [Kron4ek Wine Builds 11.0, x86-64 WoW64](https://github.com/Kron4ek/Wine-Builds/releases/tag/11.0). Le fichier est récupéré séparément, depuis ce projet, et son SHA-256 est vérifié avant extraction. [Sources de Wine](https://gitlab.winehq.org/wine/wine/-/tree/wine-11.0) ([LGPL](https://github.com/wine-mirror/wine/blob/wine-11.0/LICENSE)).
 - [Licence MIT](LICENSE) pour le lanceur uniquement. Les marques et le client appartiennent à leurs titulaires.
 
 ## English
 
-Unofficial proof of concept for Linux (amd64), targeting recent Debian- and Ubuntu-based distributions with compatible dependencies. Tested on Debian 13; other distributions have not been verified. Install the .deb, open **Betclic Poker (non officiel)** and click **Télécharger Betclic**. The launcher downloads the official Windows package directly from Betclic and a checksum-pinned private Wine runtime. It does not install system Wine. Neither third-party binary is shipped in this repository. Login and live play were not tested.
+Unofficial proof of concept for Linux (x86-64), targeting recent Debian- and Ubuntu-based distributions with compatible dependencies. Tested on Debian 13; other distributions have not been verified. Install the .deb, open **Betclic Poker (non officiel)** and click **Télécharger Betclic**. The launcher downloads the official Windows package directly from Betclic and a checksum-pinned private Wine runtime. It does not install system Wine. Neither third-party binary is shipped in this repository. Login and live play were not tested.
