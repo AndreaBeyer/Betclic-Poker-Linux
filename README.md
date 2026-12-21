@@ -5,8 +5,10 @@ Lanceur **non officiel** et expérimental pour **Linux (amd64)**. Le paquet .deb
 ## Installation
 
 1. Téléchargez le paquet Linux .deb depuis les [releases GitHub](https://github.com/AndreaBeyer/Betclic-Poker-Linux/releases/latest).
-2. Ouvrez le fichier .deb avec votre gestionnaire de paquets, ou installez-le avec : **sudo apt install ./betclic-poker-linux_0.1.2_amd64.deb**.
+2. Ouvrez le fichier .deb avec votre gestionnaire de paquets, ou installez-le avec : **sudo apt install ./betclic-poker-linux_0.1.3_amd64.deb**.
 3. Lancez **Betclic Poker (non officiel)** dans le menu. Cliquez sur **Télécharger Betclic**. Le lanceur récupère le paquet Windows .msix depuis le serveur de Betclic, extrait le .exe et ses fichiers, et prépare un Wine privé. Aucune installation système de Wine n'est nécessaire. Une connexion Internet est nécessaire au premier démarrage.
+
+Au premier lancement réussi, le raccourci récupère l’icône présente dans le client officiel téléchargé. Avant téléchargement, une icône générique de cartes est utilisée. Le paquet Linux ne contient pas l’icône officielle.
 
 Les démarrages suivants réutilisent les fichiers locaux. Si Betclic demande une nouvelle version, fermez le client, puis utilisez **Retélécharger le client Betclic** dans les actions du raccourci (ou **betclic-poker-linux --update-client**). Aucun basculement automatique vers votre Wine habituel.
 

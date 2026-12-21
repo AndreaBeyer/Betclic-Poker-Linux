@@ -71,3 +71,21 @@ class FontStyleTest(unittest.TestCase):
         self.assertIsNone(select({"fvar": SimpleNamespace(instances=instances[:1]), "name": names}))
         self.assertEqual(select({"fvar": SimpleNamespace(instances=instances), "name": names}),
                          {"wght": 500, "wdth": 400, "slnt": 0})
+
+class IconTest(unittest.TestCase):
+    def test_client_icon_is_copied_locally_with_no_client_change(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict("os.environ", {"XDG_DATA_HOME": d}):
+            root = Path(d)
+            client = root / "client-fixture"
+            source = client / LAUNCHER["CLIENT_ICON"]
+            source.parent.mkdir(parents=True)
+            data = bytes.fromhex("89504e470d0a1a0a0000000d494844520000010000000100")
+            source.write_bytes(data)
+            copy_icon = LAUNCHER["copy_client_icon"]
+            self.assertTrue(copy_icon(client))
+            target = root / "icons/hicolor/256x256/apps/betclic-poker-linux.png"
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(source.read_bytes(), data)
+            source.write_bytes(b"invalid")
+            self.assertFalse(copy_icon(client))
+            self.assertEqual(target.read_bytes(), data)

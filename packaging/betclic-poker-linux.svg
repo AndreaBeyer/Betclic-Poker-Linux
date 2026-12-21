@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Betclic Poker Linux fallback launcher icon</title>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#9d2037"/>
+  <rect x="38" y="26" width="52" height="76" rx="8" fill="#fff4e6" transform="rotate(12 64 64)"/>
+  <path d="M64 44c-6 7-18 14-18 23a10 10 0 0 0 17 7c-1 5-3 7-6 10h14c-3-3-5-5-6-10a10 10 0 0 0 17-7c0-9-12-16-18-23Z" fill="#9d2037"/>
+</svg>

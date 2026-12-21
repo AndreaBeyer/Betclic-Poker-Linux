@@ -19,12 +19,13 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
 WINE_SHA = "39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314"
 EXE = "betclic_poker.exe"
+CLIENT_ICON = "Images/Square44x44Logo.altform-unplated_targetsize-256.png"
 FONT_PATHS = (
     "data/flutter_assets/packages/fonts/assets/betclic/BetclicVariableVF.ttf",
     "data/flutter_assets/packages/assets_dealer/assets/common/font/betclic/BetclicVariableVF.ttf",
@@ -37,10 +38,50 @@ class LauncherError(Exception):
     pass
 
 
-def data_root():
+def data_home():
     location = os.environ.get("XDG_DATA_HOME", "")
-    base = Path(location) if location and Path(location).is_absolute() else Path.home() / ".local/share"
-    return base / "betclic-poker-linux"
+    return Path(location) if location and Path(location).is_absolute() else Path.home() / ".local/share"
+
+
+def data_root():
+    return data_home() / "betclic-poker-linux"
+
+
+def copy_client_icon(client):
+    """Populate the per-user hicolor icon from the official client, when present."""
+    source = client / CLIENT_ICON
+    dest = data_home() / "icons/hicolor/256x256/apps/betclic-poker-linux.png"
+    try:
+        if not source.is_file() or source.stat().st_size > 1024 * 1024:
+            return False
+        icon = source.read_bytes()
+        png_header = bytes.fromhex("89504e470d0a1a0a0000000d494844520000010000000100")
+        if not icon.startswith(png_header):
+            return False
+        if dest.is_file() and dest.stat().st_size == len(icon) and dest.read_bytes() == icon:
+            return True
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
+            staged = Path(out.name)
+            try:
+                out.write(icon)
+                out.close()
+                staged.replace(dest)
+            finally:
+                staged.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def installed_client(root):
+    pointer = root / "client-current"
+    if not pointer.is_file():
+        return None
+    name = pointer.read_text().strip()
+    if name.startswith("client-") and Path(name).name == name and (root / name / EXE).is_file():
+        return root / name
+    return None
 
 
 class HTTPSHosts(urllib.request.HTTPRedirectHandler):
@@ -292,6 +333,7 @@ def launch_client(wine, client, env, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=VERSION)
+    parser.add_argument("--sync-icon", action="store_true", help="Copier l’icône du client déjà installé, sans le lancer.")
     parser.add_argument("--prepare", action="store_true", help="Télécharger et préparer, sans lancer le jeu.")
     parser.add_argument("--update-client", action="store_true", help="Relire le paquet officiel de Betclic.")
     parser.add_argument("--no-font-fix", action="store_true", help="Laisser les polices originales lors de la préparation.")
@@ -303,6 +345,11 @@ def main():
         if os.geteuid() == 0:
             raise LauncherError("Lancez l’application en tant qu’utilisateur, pas avec sudo.")
         root = data_root()
+        if args.sync_icon:
+            client = installed_client(root)
+            if client is None or not copy_client_icon(client):
+                raise LauncherError("Icône du client Betclic indisponible.")
+            return 0
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (root / "lock").open("a") as lock:
             try:
@@ -318,6 +365,7 @@ def main():
             with progress(gui and (not installed or args.update_client)):
                 wine = ensure_wine(root)
                 client = ensure_client(root, args.update_client, not args.no_font_fix)
+                copy_client_icon(client)
             if args.prepare:
                 return 0
             env = {k: v for k, v in os.environ.items() if not k.startswith("WINE")}

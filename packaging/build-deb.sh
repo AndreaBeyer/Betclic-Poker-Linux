@@ -7,6 +7,7 @@ mkdir -p "$dest/DEBIAN" "$dest/usr/bin" "$dest/usr/share/applications" "$dest/us
 install -m 644 packaging/control "$dest/DEBIAN/control"
 install -m 755 betclic-poker-linux "$dest/usr/bin/betclic-poker-linux"
 install -m 644 packaging/betclic-poker-linux.desktop "$dest/usr/share/applications/betclic-poker-linux.desktop"
+install -Dm644 packaging/betclic-poker-linux.svg "$dest/usr/share/icons/hicolor/scalable/apps/betclic-poker-linux.svg"
 install -m 644 LICENSE "$dest/usr/share/doc/betclic-poker-linux/copyright"
 install -m 644 README.md "$dest/usr/share/doc/betclic-poker-linux/README.md"
 find "$dest" -type d -exec chmod 755 {} +
