@@ -19,7 +19,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"

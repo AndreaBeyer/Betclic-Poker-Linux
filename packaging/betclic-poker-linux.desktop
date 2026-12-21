@@ -4,6 +4,7 @@ Name=Betclic Poker (non officiel)
 Comment=Lance le client Windows de Betclic Poker avec un Wine dédié
 Exec=betclic-poker-linux
 Icon=betclic-poker-linux
+StartupWMClass=betclic_poker.exe
 Terminal=false
 Categories=Game;
 Actions=Update;
