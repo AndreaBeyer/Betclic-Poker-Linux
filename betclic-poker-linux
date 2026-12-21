@@ -19,7 +19,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
@@ -331,7 +331,7 @@ def stop_private_wine(env):
 
 
 @contextlib.contextmanager
-def private_wine_session(marker, env):
+def private_wine_session(marker, env, log):
     # The caller holds the per-profile launcher lock. A marker survives a hard
     # kill or a failed cleanup, but never authorizes stopping another prefix.
     recover_private_wine(marker, env)
@@ -339,8 +339,21 @@ def private_wine_session(marker, env):
     try:
         yield
     finally:
-        stop_private_wine(env)
-        marker.unlink(missing_ok=True)
+        try:
+            stop_private_wine(env)
+            marker.unlink(missing_ok=True)
+        except (LauncherError, OSError) as exc:
+            # At this point the client has already exited. A cleanup warning
+            # must not turn a normal exit into an error or mask a real crash.
+            # Keep the marker and require recovery under the lock next time.
+            detail = f"Nettoyage Wine reporté au prochain lancement : {exc}"
+            if exc.__cause__ is not None:
+                detail += f" ({exc.__cause__})"
+            try:
+                with log.open("a", encoding="utf-8") as stream:
+                    print(f"\n{detail}", file=stream)
+            except OSError:
+                print(detail, file=sys.stderr)
 
 
 def recover_private_wine(marker, env):
@@ -412,7 +425,7 @@ def main():
             env.update(WINEPREFIX=str(root / "wine-prefix"), WINEDEBUG="-all",
                        WINESERVER=str(wine.parent / "wineserver"), WINEDLLOVERRIDES="mscoree,mshtml=")
             log = root / "launch.log"
-            with private_wine_session(root / "wine-active", env):
+            with private_wine_session(root / "wine-active", env, log):
                 code, shown = launch_client(wine, client, env, log)
                 if is_failed_exit(code, shown, log):
                     raise LauncherError(
