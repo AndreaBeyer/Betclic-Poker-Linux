@@ -11,7 +11,11 @@ Lanceur **non officiel** et expérimental pour **Linux (x86-64)**. Le paquet .de
 Au premier lancement réussi, le raccourci récupère l’icône présente dans le client officiel téléchargé. Avant téléchargement, une icône générique de cartes est utilisée. Le paquet Linux ne contient pas l’icône officielle.
 La fenêtre du client est rattachée au même raccourci dans le dock GNOME.
 
-Les démarrages suivants réutilisent les fichiers locaux. Si Betclic demande une nouvelle version, fermez le client, puis utilisez **Retélécharger le client Betclic** dans les actions du raccourci (ou **betclic-poker-linux --update-client**). Aucun basculement automatique vers votre Wine habituel.
+Les démarrages suivants réutilisent les fichiers locaux. Aucun basculement automatique vers votre Wine habituel.
+
+### Si une mise à jour du client pose problème
+
+Si Betclic demande une mise à jour ou si le client ne démarre plus après une mise à jour, fermez complètement **Betclic Poker**. Faites ensuite un clic droit sur l’icône du lanceur **Betclic Poker (non officiel)** dans le menu des applications ou dans le dock, puis choisissez **Retélécharger le client Betclic**. Le lanceur récupère à nouveau le client Windows officiel depuis Betclic. Vous pouvez aussi lancer `betclic-poker-linux --update-client` dans un terminal.
 
 ## Police, données et limites
 
@@ -29,3 +33,5 @@ Les démarrages suivants réutilisent les fichiers locaux. Si Betclic demande un
 ## English
 
 Unofficial proof of concept for Linux (x86-64), targeting recent Debian- and Ubuntu-based distributions with compatible dependencies. Tested on Debian 13; other distributions have not been verified. Install the .deb, open **Betclic Poker (non officiel)** and click **Télécharger Betclic**. The launcher downloads the official Windows package directly from Betclic and a checksum-pinned private Wine runtime. It does not install system Wine. Neither third-party binary is shipped in this repository. Login and live play were not tested.
+
+If a Betclic client update causes trouble, close **Betclic Poker** completely. Right-click the **Betclic Poker (non officiel)** launcher icon in the applications menu or dock, then choose **Retélécharger le client Betclic** (redownload the Betclic client). The launcher downloads a fresh copy of the official Windows client directly from Betclic. From a terminal, you can also run `betclic-poker-linux --update-client`.
