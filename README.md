@@ -17,6 +17,8 @@ Les démarrages suivants réutilisent les fichiers locaux. Aucun basculement aut
 
 Si Betclic demande une mise à jour ou si le client ne démarre plus après une mise à jour, fermez complètement **Betclic Poker**. Faites ensuite un clic droit sur l’icône du lanceur **Betclic Poker (non officiel)** dans le menu des applications ou dans le dock, puis choisissez **Retélécharger le client Betclic**. Le lanceur récupère à nouveau le client Windows officiel depuis Betclic. Vous pouvez aussi lancer `betclic-poker-linux --update-client` dans un terminal.
 
+Après un plantage, relancez Betclic normalement. Le lanceur nettoie sa propre session Wine sans fermer celles d’autres applications. Il conserve le client installé et son profil.
+
 ## Police, données et limites
 
 - Pour corriger le rendu du texte, le lanceur génère la variante **Medium non condensée** à partir de la police présente dans la copie téléchargée. Elle n’est pas incluse dans la release et ne change ni les polices Linux ni le fichier .exe. En cas de problème de rendu : **betclic-poker-linux --update-client --no-font-fix**.
@@ -35,3 +37,5 @@ Si Betclic demande une mise à jour ou si le client ne démarre plus après une 
 Unofficial proof of concept for Linux (x86-64), targeting recent Debian- and Ubuntu-based distributions with compatible dependencies. Tested on Debian 13; other distributions have not been verified. Install the .deb, open **Betclic Poker (non officiel)** and click **Télécharger Betclic**. The launcher downloads the official Windows package directly from Betclic and a checksum-pinned private Wine runtime. It does not install system Wine. Neither third-party binary is shipped in this repository. Login and live play were not tested.
 
 If a Betclic client update causes trouble, close **Betclic Poker** completely. Right-click the **Betclic Poker (non officiel)** launcher icon in the applications menu or dock, then choose **Retélécharger le client Betclic** (redownload the Betclic client). The launcher downloads a fresh copy of the official Windows client directly from Betclic. From a terminal, you can also run `betclic-poker-linux --update-client`.
+
+After a crash, reopen Betclic normally. The launcher cleans up its own Wine session without stopping other applications. Your installed client and profile are kept.

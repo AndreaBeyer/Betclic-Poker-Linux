@@ -89,3 +89,99 @@ class IconTest(unittest.TestCase):
             source.write_bytes(b"invalid")
             self.assertFalse(copy_icon(client))
             self.assertEqual(target.read_bytes(), data)
+
+
+class WineRecoveryTest(unittest.TestCase):
+    def setUp(self):
+        import os
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.data = self.root / "xdg"
+        self.profile = self.data / "betclic-poker-linux"
+        self.prefix = self.profile / "wine-prefix"
+        self.prefix.mkdir(parents=True)
+        self.other = self.root / "unibet-prefix"
+        self.other.mkdir()
+        (self.other / "server-running").touch()
+        self.bin = self.profile / LAUNCHER["WINE_NAME"] / "bin"
+        self.bin.mkdir(parents=True)
+        client = self.profile / "client-fixture"
+        client.mkdir()
+        (client / LAUNCHER["EXE"]).touch()
+        (self.profile / "client-current").write_text(client.name)
+        self.exe = Path(__file__).absolute().parents[1] / "betclic-poker-linux"
+        self.environment = dict(os.environ, XDG_DATA_HOME=str(self.data),
+                                DISPLAY="", WAYLAND_DISPLAY="",
+                                WINEPREFIX=str(self.other))
+        self.marker = self.profile / "wine-active"
+        self.trace = self.profile / "trace"
+        self.fake_tool("wine", """
+test ! -e "$WINEPREFIX/server-running" || exit 99
+: > "$WINEPREFIX/server-running"
+printf 'launch\\n' >> "$WINEPREFIX/../trace"
+exit "${TEST_EXIT:-0}"
+""")
+        self.fake_tool("wineserver", """
+printf '%s\\n' "$1" >> "$WINEPREFIX/../trace"
+case "$1" in
+  -k)
+    test "${TEST_FAIL_STOP:-0}" = 0 || exit 2
+    test -e "$WINEPREFIX/server-running" || exit 1
+    rm "$WINEPREFIX/server-running"
+    ;;
+  -w)
+    test ! -e "$WINEPREFIX/server-running"
+    ;;
+  *) exit 99 ;;
+esac
+""")
+
+    def fake_tool(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
+
+    def invoke(self, **overrides):
+        import subprocess
+        return subprocess.run([str(self.exe)], env=dict(self.environment, **overrides),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, timeout=10, check=False)
+
+    def test_crash_releases_private_server_and_allows_next_launch(self):
+        failed = self.invoke(TEST_EXIT="139")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("code 139", failed.stderr)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((self.prefix / "server-running").exists())
+        self.assertTrue((self.other / "server-running").exists())
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.trace.read_text().splitlines(),
+                         ["launch", "-k", "-w", "launch", "-k", "-w"])
+
+    def test_recovers_abandoned_session_before_launch(self):
+        self.marker.touch()
+        (self.prefix / "server-running").touch()
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.trace.read_text().splitlines(),
+                         ["-k", "-w", "launch", "-k", "-w"])
+        self.assertFalse(self.marker.exists())
+
+    def test_keeps_recovery_marker_when_cleanup_fails(self):
+        self.assertEqual(self.invoke(TEST_FAIL_STOP="1").returncode, 1)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertFalse(self.marker.exists())
+
+    def test_second_launch_does_not_stop_a_locked_session(self):
+        import fcntl
+        self.marker.touch()
+        (self.prefix / "server-running").touch()
+        with (self.profile / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            res = self.invoke()
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("déjà en cours", res.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertTrue((self.prefix / "server-running").exists())
+        self.assertFalse(self.trace.exists())

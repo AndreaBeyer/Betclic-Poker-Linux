@@ -19,7 +19,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
@@ -310,13 +310,53 @@ def is_failed_exit(code, shown, log):
         return any(marker in line.lower() for line in stream for marker in crash_markers)
 
 
+def stop_private_wine(env):
+    """Stop only the bundled wineserver for this launcher's private prefix."""
+    prefix = Path(env["WINEPREFIX"])
+    if not prefix.exists():
+        return
+    server = env["WINESERVER"]
+    try:
+        # Wine returns 1 for -k when there is no server to signal.
+        stopped = subprocess.run([server, "-k"], env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=5, check=False)
+        if stopped.returncode not in (0, 1):
+            raise LauncherError(f"Arrêt de Wine impossible (code {stopped.returncode}).")
+        waited = subprocess.run([server, "-w"], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=5, check=False)
+        if waited.returncode != 0:
+            raise LauncherError(f"Arrêt de Wine non confirmé (code {waited.returncode}).")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LauncherError("Impossible de fermer la session Wine de Betclic.") from exc
+
+
+@contextlib.contextmanager
+def private_wine_session(marker, env):
+    # The caller holds the per-profile launcher lock. A marker survives a hard
+    # kill or a failed cleanup, but never authorizes stopping another prefix.
+    recover_private_wine(marker, env)
+    marker.touch()
+    try:
+        yield
+    finally:
+        stop_private_wine(env)
+        marker.unlink(missing_ok=True)
+
+
+def recover_private_wine(marker, env):
+    if marker.is_file():
+        stop_private_wine(env)
+        marker.unlink()
+
+
 def launch_client(wine, client, env, log):
     # X tools use English labels independently of the desktop's language.
     probe_env = dict(env, LC_ALL="C")
-    with log.open("w") as stream, subprocess.Popen(
-        [str(wine), str(client / EXE)], cwd=client, env=env,
-        stdout=stream, stderr=subprocess.STDOUT
-    ) as process:
+    with log.open("w") as stream:
+        process = subprocess.Popen(
+            [str(wine), str(client / EXE)], cwd=client, env=env,
+            stdout=stream, stderr=subprocess.STDOUT
+        )
         visible = False
         while process.poll() is None:
             if client_window_visible(process.pid, probe_env):
@@ -372,9 +412,12 @@ def main():
             env.update(WINEPREFIX=str(root / "wine-prefix"), WINEDEBUG="-all",
                        WINESERVER=str(wine.parent / "wineserver"), WINEDLLOVERRIDES="mscoree,mshtml=")
             log = root / "launch.log"
-            code, shown = launch_client(wine, client, env, log)
-            if is_failed_exit(code, shown, log):
-                raise LauncherError(f"Betclic s’est fermé (code {code}). Journal local : {log}")
+            with private_wine_session(root / "wine-active", env):
+                code, shown = launch_client(wine, client, env, log)
+                if is_failed_exit(code, shown, log):
+                    raise LauncherError(
+                        f"Betclic s’est fermé (code {code}). Journal local : {log}"
+                    )
             return 0
     except (OSError, ValueError, LauncherError, zipfile.BadZipFile, tarfile.TarError, ET.ParseError, ImportError) as exc:
         print(exc, file=sys.stderr)
