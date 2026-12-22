@@ -4,6 +4,8 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import http.client
+import io
 import os
 from pathlib import Path, PurePosixPath
 import platform
@@ -14,12 +16,14 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
@@ -111,6 +115,127 @@ def download(url, output, hosts, limit, sha=None):
             digest.update(block)
     if not count or (sha and digest.hexdigest() != sha):
         raise LauncherError("Téléchargement vide ou empreinte Wine incorrecte.")
+
+
+class RemotePackage(io.RawIOBase):
+    """Bounded, seekable view of an official MSIX; never downloads the whole file."""
+
+    def __init__(self):
+        self.opener = urllib.request.build_opener(HTTPSHosts({"apps.cdn.begmedia.com"}))
+        self.position = 0
+        self.size = None
+        self.etag = None
+        self.budget = 2 * MIB
+        self.requests = 0
+        self.deadline = time.monotonic() + 6
+        # The ZIP table and manifest are usually near the end. Cache that
+        # contiguous range to avoid multiple round trips for small reads.
+        self.cache_start, self.cache = self.fetch(None, 512 * 1024)
+
+    def fetch(self, start, length):
+        remaining = self.deadline - time.monotonic()
+        if length <= 0 or length > self.budget or self.requests >= 8 or remaining <= 0:
+            raise LauncherError("Limite de vérification de version atteinte.")
+        self.requests += 1
+        spec = f"-{length}" if start is None else f"{start}-{start + length - 1}"
+        headers = {"User-Agent": "betclic-poker-linux-launcher/" + VERSION,
+                   "Range": "bytes=" + spec, "Accept-Encoding": "identity"}
+        if self.etag:
+            headers["If-Match"] = self.etag
+        request = urllib.request.Request(CLIENT, headers=headers)
+        with self.opener.open(request, timeout=min(3, remaining)) as response:
+            # Reject ignored ranges, changed archives, and anything oversized
+            # before reading the response body.
+            match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)",
+                                 response.headers.get("Content-Range", ""))
+            etag = response.headers.get("ETag", "")
+            if response.status != 206 or not match or not re.fullmatch(r'"[^"\r\n]+"', etag):
+                raise LauncherError("Le serveur ne fournit pas de lecture partielle fiable.")
+            first, last, size = map(int, match.groups())
+            expected_first = max(0, size - length) if start is None else start
+            expected_last = size - 1 if start is None else start + length - 1
+            if (not 0 < size <= 300 * MIB or first != expected_first
+                    or last != expected_last or last >= size
+                    or self.size not in (None, size) or self.etag not in (None, etag)
+                    or response.headers.get("Content-Encoding", "identity") != "identity"):
+                raise LauncherError("Paquet distant incohérent.")
+            count = last - first + 1
+            self.budget -= count
+            data = response.read(count + 1)
+            if len(data) != count:
+                raise LauncherError("Lecture partielle du paquet incomplète.")
+            self.size, self.etag = size, etag
+            return first, data
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        origin = {io.SEEK_SET: 0, io.SEEK_CUR: self.position, io.SEEK_END: self.size}
+        if whence not in origin or origin[whence] + offset < 0:
+            raise OSError("Position ZIP invalide.")
+        self.position = origin[whence] + offset
+        return self.position
+
+    def read(self, size=-1):
+        count = self.size - self.position
+        count = max(0, count if size < 0 else min(count, size))
+        if not count:
+            return b""
+        offset = self.position - self.cache_start
+        if 0 <= offset and offset + count <= len(self.cache):
+            data = self.cache[offset:offset + count]
+        else:
+            _, data = self.fetch(self.position, count)
+        self.position += len(data)
+        return data
+
+
+def client_manifest_version(data):
+    xml = ET.fromstring(data)
+    ident = next((node for node in xml if local_name(node) == "Identity"), None)
+    if ident is None or ident.get("Name") != "fr.betclic.poker" or ident.get("ProcessorArchitecture") != "x64":
+        raise LauncherError("Le paquet ne correspond pas au client Betclic Poker x64 attendu.")
+    if not any(local_name(node) == "Application" and node.get("Executable") == EXE for node in xml.iter()):
+        raise LauncherError("Exécutable Betclic introuvable dans le manifeste.")
+    version = ident.get("Version", "")
+    if not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){3}", version):
+        raise LauncherError("Version du client invalide.")
+    parts = tuple(map(int, version.split(".")))
+    if any(part > 65535 for part in parts):
+        raise LauncherError("Version du client invalide.")
+    return parts
+
+
+def remote_client_version():
+    with RemotePackage() as package, zipfile.ZipFile(package) as archive:
+        manifest = archive.getinfo("AppxManifest.xml")
+        if manifest.file_size > MIB or manifest.compress_size > MIB:
+            raise LauncherError("Manifeste trop volumineux.")
+        return client_manifest_version(archive.read(manifest))
+
+
+def available_update(client):
+    """A network/protocol failure must never prevent an ordinary launch."""
+    try:
+        with (client / "AppxManifest.xml").open("rb") as stream:
+            data = stream.read(MIB + 1)
+        if len(data) > MIB:
+            return None
+        current = client_manifest_version(data)
+        remote = remote_client_version()
+        if remote > current:
+            return ".".join(map(str, current)), ".".join(map(str, remote))
+    except (OSError, ValueError, LauncherError, zipfile.BadZipFile, ET.ParseError,
+            KeyError, RuntimeError, EOFError, http.client.HTTPException, zlib.error):
+        pass
+    return None
 
 
 def safe_entry(name):
@@ -409,15 +534,35 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise LauncherError("Le lanceur ou Betclic est déjà en cours d’exécution.") from exc
-            installed = (root / "client-current").is_file() and (root / WINE_NAME / "bin/wine").is_file()
-            if (not installed or args.update_client) and not args.prepare:
+            existing_client = installed_client(root)
+            installed = existing_client is not None and (root / WINE_NAME / "bin/wine").is_file()
+            update = args.update_client
+            confirmed_update = False
+            if gui and installed and not update and not args.prepare:
+                versions = available_update(existing_client)
+                if versions:
+                    current, latest = versions
+                    if dialog("--question", f"Une nouvelle version de Betclic Poker est disponible.\n\n"
+                              f"Version installée : {current}\nNouvelle version : {latest}\n\n"
+                              "Retélécharger le client officiel ?",
+                              "--ok-label=Retélécharger", "--cancel-label=Annuler") != 0:
+                        return 0
+                    update = confirmed_update = True
+            if (not installed or update) and not args.prepare and not confirmed_update:
                 if not gui:
                     raise LauncherError("Ouvrez le lanceur depuis le menu graphique, ou utilisez --prepare explicitement.")
                 if dialog("--question", "Télécharger Betclic Poker depuis Betclic et préparer Wine dans un dossier dédié ? Aucune installation de Wine sur le système n’est nécessaire.", "--ok-label=Télécharger Betclic", "--cancel-label=Annuler") != 0:
                     return 0
-            with progress(gui and (not installed or args.update_client)):
+            with progress(gui and (not installed or update)):
                 wine = ensure_wine(root)
-                client = ensure_client(root, args.update_client, not args.no_font_fix)
+                if update:
+                    # Any abandoned private Wine session must be recovered
+                    # before replacing client files, not after.
+                    env = {k: v for k, v in os.environ.items() if not k.startswith("WINE")}
+                    env.update(WINEPREFIX=str(root / "wine-prefix"),
+                               WINESERVER=str(wine.parent / "wineserver"))
+                    recover_private_wine(root / "wine-active", env)
+                client = ensure_client(root, update, not args.no_font_fix)
                 copy_client_icon(client)
             if args.prepare:
                 return 0

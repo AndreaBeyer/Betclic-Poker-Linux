@@ -205,3 +205,138 @@ esac
         self.assertTrue(self.marker.exists())
         self.assertTrue((self.prefix / "server-running").exists())
         self.assertFalse(self.trace.exists())
+
+
+def version_manifest(version, name="fr.betclic.poker"):
+    return f"""<Package xmlns="urn:sample">
+      <Identity Name="{name}" ProcessorArchitecture="x64" Version="{version}"/>
+      <Applications><Application Executable="betclic_poker.exe"/></Applications>
+      </Package>""".encode()
+
+
+class UpdateCheckTest(unittest.TestCase):
+    def setUp(self):
+        import io
+        self.globals = LAUNCHER["main"].__globals__
+        self.package = io.BytesIO()
+        with ZipFile(self.package, "w") as archive:
+            archive.writestr("AppxManifest.xml", version_manifest("10.10.0.0"))
+            # Force an additional range read rather than a full download.
+            archive.writestr("data/asset", b"x" * (3 * LAUNCHER["MIB"]))
+        self.payload = self.package.getvalue()
+        self.requests = []
+
+    def opener(self, req, timeout):
+        import io
+        import re
+        spec = req.get_header("Range")
+        self.requests.append(spec)
+        if spec.startswith("bytes=-"):
+            first, last = len(self.payload) - int(spec[7:]), len(self.payload) - 1
+        else:
+            first, last = map(int, re.fullmatch(r"bytes=(\d+)-(\d+)", spec).groups())
+            self.assertEqual(req.get_header("If-match"), '"test"')
+        response = io.BytesIO(self.payload[first:last + 1])
+        response.status = 206
+        response.headers = {"Content-Range": f"bytes {first}-{last}/{len(self.payload)}", "ETag": '"test"'}
+        return response
+
+    def test_reads_version_using_only_bounded_ranges(self):
+        from unittest.mock import Mock
+        with patch("urllib.request.build_opener", return_value=Mock(open=self.opener)):
+            self.assertEqual(LAUNCHER["remote_client_version"](), (10, 10, 0, 0))
+        self.assertGreater(len(self.requests), 1)
+        self.assertLessEqual(len(self.requests), 8)
+
+    def test_never_reads_body_when_range_is_ignored(self):
+        from unittest.mock import MagicMock, Mock
+        response = MagicMock(status=200, headers={"Content-Length": "85727887"})
+        response.__enter__.return_value = response
+        with patch("urllib.request.build_opener", return_value=Mock(open=Mock(return_value=response))):
+            with self.assertRaises(LauncherError):
+                LAUNCHER["remote_client_version"]()
+        response.read.assert_not_called()
+
+    def test_changed_etag_is_rejected_before_body_read(self):
+        from unittest.mock import Mock
+        def changing(req, timeout):
+            response = self.opener(req, timeout)
+            if len(self.requests) > 1:
+                response.headers["ETag"] = '"changed"'
+                response.read = Mock(side_effect=AssertionError("must not read changed range"))
+            return response
+        with patch("urllib.request.build_opener", return_value=Mock(open=changing)):
+            with self.assertRaises(LauncherError):
+                LAUNCHER["remote_client_version"]()
+
+    def test_newer_equal_older_numeric_comparison_and_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            client = Path(d)
+            (client / "AppxManifest.xml").write_bytes(version_manifest("10.9.0.0"))
+            for remote, expected in [
+                ((10, 10, 0, 0), ("10.9.0.0", "10.10.0.0")),
+                ((10, 9, 0, 0), None),
+                ((10, 8, 0, 0), None),
+            ]:
+                with self.subTest(remote=remote), patch.dict(self.globals, {"remote_client_version": lambda: remote}):
+                    self.assertEqual(LAUNCHER["available_update"](client), expected)
+            from unittest.mock import Mock
+            with patch.dict(self.globals, {"remote_client_version": Mock(side_effect=OSError("offline"))}):
+                self.assertIsNone(LAUNCHER["available_update"](client))
+
+    def test_invalid_identity_is_not_an_update(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as d:
+            client = Path(d)
+            (client / "AppxManifest.xml").write_bytes(version_manifest("10.9.0.0", "wrong"))
+            remote = Mock()
+            with patch.dict(self.globals, {"remote_client_version": remote}):
+                self.assertIsNone(LAUNCHER["available_update"](client))
+            remote.assert_not_called()
+
+
+class UpdatePromptTest(unittest.TestCase):
+    def test_normal_menu_launch_choices(self):
+        import contextlib
+        from unittest.mock import Mock
+        import os
+        for versions, decision in [
+                (("10.9.0.0", "10.10.0.0"), 0),
+                (("10.9.0.0", "10.10.0.0"), 1),
+                (None, 0)]:
+            with self.subTest(versions=versions, decision=decision), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                client = root / "client-fixture"
+                client.mkdir()
+                (client / LAUNCHER["EXE"]).touch()
+                (root / "client-current").write_text(client.name)
+                wine = root / LAUNCHER["WINE_NAME"] / "bin/wine"
+                wine.parent.mkdir(parents=True)
+                wine.touch()
+                ensure = Mock(return_value=client)
+                dialog = Mock(return_value=decision)
+                launch = Mock(return_value=(0, True))
+                remote = Mock(return_value=versions)
+                funcs = {"data_root": lambda: root, "available_update": remote,
+                         "dialog": dialog, "ensure_wine": lambda root: wine,
+                         "ensure_client": ensure, "copy_client_icon": Mock(),
+                         "progress": lambda enabled: contextlib.nullcontext(),
+                         "private_wine_session": lambda *args: contextlib.nullcontext(),
+                         "launch_client": launch}
+                with patch.dict(LAUNCHER["main"].__globals__, funcs), patch("sys.argv", ["launcher"]), \
+                     patch.dict(os.environ, {"DISPLAY": ":test"}), patch("shutil.which", return_value="/fake/zenity"):
+                    self.assertEqual(LAUNCHER["main"](), 0)
+                remote.assert_called_once_with(client)
+                if versions:
+                    dialog.assert_called_once()
+                    self.assertIn("10.10.0.0", dialog.call_args.args[1])
+                    if decision:
+                        ensure.assert_not_called()
+                        launch.assert_not_called()
+                    else:
+                        ensure.assert_called_once_with(root, True, True)
+                        launch.assert_called_once()
+                else:
+                    dialog.assert_not_called()
+                    ensure.assert_called_once_with(root, False, True)
+                    launch.assert_called_once()
