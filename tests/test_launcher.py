@@ -190,8 +190,42 @@ esac
         self.assertEqual(blocked.returncode, 1)
         self.assertIn("Arrêt de Wine impossible", blocked.stderr)
         self.assertTrue(self.marker.exists())
-        self.assertEqual(self.trace.read_text().splitlines(), ["-k"])
+        self.assertEqual(self.trace.read_text().splitlines(), ["-k", "-w"])
         self.assertTrue((self.other / "server-running").exists())
+
+    def test_already_closed_server_is_safe_even_if_stop_fails(self):
+        self.marker.touch()
+        result = self.invoke(TEST_FAIL_STOP="1")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.trace.read_text().splitlines(),
+                         ["-k", "-w", "launch", "-k", "-w"])
+        self.assertTrue((self.other / "server-running").exists())
+
+    def test_stop_timeout_but_wait_confirms_exit(self):
+        import subprocess
+        env = {"WINEPREFIX": str(self.prefix), "WINESERVER": str(self.bin / "wineserver")}
+        with patch("subprocess.run", side_effect=[
+            subprocess.TimeoutExpired("wineserver -k", 5),
+            subprocess.CompletedProcess([], 0),
+        ]) as run:
+            LAUNCHER["stop_private_wine"](env)
+        self.assertEqual([c.args[0][-1] for c in run.call_args_list], ["-k", "-w"])
+
+    def test_slow_wait_is_retried_but_persistent_timeout_fails(self):
+        import subprocess
+        env = {"WINEPREFIX": str(self.prefix), "WINESERVER": str(self.bin / "wineserver")}
+        timeout = subprocess.TimeoutExpired("wineserver -w", 5)
+        for last in (subprocess.CompletedProcess([], 0), timeout):
+            with self.subTest(last=last), patch("subprocess.run", side_effect=[
+                subprocess.CompletedProcess([], 0), timeout, last,
+            ]) as run:
+                if last is timeout:
+                    with self.assertRaises(LauncherError):
+                        LAUNCHER["stop_private_wine"](env)
+                else:
+                    LAUNCHER["stop_private_wine"](env)
+                self.assertEqual([c.args[0][-1] for c in run.call_args_list], ["-k", "-w", "-w"])
 
     def test_second_launch_does_not_stop_a_locked_session(self):
         import fcntl
