@@ -23,7 +23,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 CLIENT = "https://apps.cdn.begmedia.com/BetclicFr/Poker/Windows/betclic_poker.msix"
 WINE_NAME = "wine-11.0-amd64-wow64"
 WINE = f"https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/{WINE_NAME}.tar.xz"
@@ -395,10 +395,10 @@ def progress(enabled):
                     process.terminate()
 
 
-def client_window_visible(pid, env):
+def client_window_id(pid, env):
     """Match the visible main Wine window to this child, not another installation."""
     if not env.get("DISPLAY"):
-        return False
+        return None
 
     def inspect(command):
         try:
@@ -419,8 +419,51 @@ def client_window_visible(pid, env):
         if not re.search(rf"_NET_WM_PID\(CARDINAL\) = {pid}\s*$", props):
             continue
         if "Map State: IsViewable" in inspect(["xwininfo", "-id", window]):
-            return True
-    return False
+            return window
+    return None
+
+
+
+def request_client_activation(window_id, pid, env):
+    """Ask the window manager once to focus this launcher's newly mapped client."""
+    if not env.get("DISPLAY"):
+        return
+    try:
+        from Xlib import X, Xatom, display, error, protocol
+    except ImportError:
+        return
+    connection = None
+    try:
+        connection = display.Display(env["DISPLAY"])
+        root = connection.screen().root
+        window = connection.create_resource_object("window", int(window_id, 16))
+        # Revalidate ownership in case the window disappeared or its ID was reused.
+        owner = window.get_full_property(connection.intern_atom("_NET_WM_PID"), Xatom.CARDINAL)
+        classes = window.get_wm_class() or ()
+        if (owner is None or list(owner.value) != [pid]
+                or EXE.lower() not in [value.lower() for value in classes]
+                or window.get_attributes().map_state != X.IsViewable):
+            return
+        atom = connection.intern_atom("_NET_ACTIVE_WINDOW")
+        active = root.get_full_property(atom, Xatom.WINDOW)
+        if active is not None and list(active.value) == [window.id]:
+            return
+        # Preserve the real launch timestamp when the desktop provides one.
+        # Never invent a newer user event or force focus over the WM's policy.
+        match = re.search(r"_TIME(\d+)$", env.get("DESKTOP_STARTUP_ID", ""))
+        timestamp = int(match.group(1)) & 0xFFFFFFFF if match else X.CurrentTime
+        event = protocol.event.ClientMessage(window=window, client_type=atom,
+                                             data=(32, [1, timestamp, 0, 0, 0]))
+        root.send_event(event, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        connection.flush()
+    except (OSError, ValueError, error.XError, error.DisplayError, error.ConnectionClosedError):
+        # Focus is optional; a compositor refusal or a closed window never
+        # interferes with client launch or recovery.
+        pass
+    finally:
+        if connection is not None:
+            with contextlib.suppress(OSError, error.XError, error.DisplayError, error.ConnectionClosedError):
+                connection.close()
 
 
 def is_failed_exit(code, shown, log):
@@ -511,9 +554,13 @@ def launch_client(wine, client, env, log):
             stdout=stream, stderr=subprocess.STDOUT
         )
         visible = False
+        activation_deadline = time.monotonic() + 30
         while process.poll() is None:
-            if client_window_visible(process.pid, probe_env):
+            window = client_window_id(process.pid, probe_env)
+            if window is not None:
                 visible = True
+                if time.monotonic() <= activation_deadline:
+                    request_client_activation(window, process.pid, probe_env)
                 break
             try:
                 process.wait(timeout=0.4)
